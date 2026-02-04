@@ -1,0 +1,12 @@
+{
+  "platform": "ado",
+  "build_cmd": "python -m pytest tests/",
+  "test_cmd": "python -m pytest tests/",
+  "lint_cmd": "python -m ruff check .",
+  "review_mode": "full",
+  "commit_prefix": "speckit",
+  "target_repo": "Q:\\src\\Prelude\\RgManager",
+  "ado_org": "msdata.visualstudio.com",
+  "ado_project": "Database Systems",
+  "ado_repo": "RgManager"
+}
