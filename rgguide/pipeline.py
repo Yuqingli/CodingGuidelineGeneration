@@ -22,7 +22,9 @@ def _print(msg: str) -> None:
 
 def run_pipeline(config: RgGuideConfig) -> None:
     """Run the full extraction pipeline."""
-    total_steps = 9 + (1 if config.ado_pat else 0)
+    has_ado = bool(config.ado_pat)
+    has_supp = bool(config.supplementary_paths) or True  # always check for built-in supplementary
+    total_steps = 7 + (1 if has_ado else 0) + (1 if has_supp else 0) + 3  # +trends +xref +write
     step = 0
 
     def _step(label: str) -> None:
@@ -147,7 +149,31 @@ def run_pipeline(config: RgGuideConfig) -> None:
                 import traceback
                 traceback.print_exc()
 
-    # Step 6: Apply hotspot weighting and scoring
+    # Supplementary sources
+    _step("Mining supplementary sources...")
+    try:
+        from rgguide.miners.supplementary import SupplementaryMiner, cross_reference_supplementary
+
+        supp_miner = SupplementaryMiner(config.repo_path, verbose=config.verbose)
+        supp_rules_raw = supp_miner.mine(
+            supplementary_paths=config.supplementary_paths,
+        )
+
+        if supp_rules_raw:
+            supp_guidelines = cross_reference_supplementary(supp_rules_raw, all_rules)
+            all_rules.extend(supp_guidelines)
+            aligned = sum(1 for r in supp_guidelines if "✅" in (r.details or ""))
+            warning = sum(1 for r in supp_guidelines if "⚠️" in (r.details or ""))
+            _print(f"    -> {len(supp_rules_raw)} supplementary rules ({aligned} aligned, {warning} inconsistent)")
+        else:
+            _print("    -> No supplementary sources found")
+    except Exception as e:
+        _print(f"    -> Supplementary mining FAILED: {e}")
+        if config.verbose:
+            import traceback
+            traceback.print_exc()
+
+    # Apply hotspot weighting and scoring
     _step("Computing confidence scores...")
     from rgguide.scoring.confidence import apply_hotspot_weighting, sort_rules, filter_rules
 
@@ -193,9 +219,27 @@ def run_pipeline(config: RgGuideConfig) -> None:
         hotspot_xref=hotspot_xref,
     )
 
+    # Write changelog if we have previous data
+    changelog_path = None
+    if previous_report:
+        from rgguide.output.changelog import write_changelog
+
+        current_lookup = {
+            r.id: {"description": r.description, "confidence": r.confidence,
+                   "category": r.category, "source": r.source}
+            for r in all_rules
+        }
+        prev_lookup = {
+            r["id"]: r for r in previous_report.get("rules", [])
+        }
+        changelog_path = write_changelog(
+            config.output_dir, trend_result, current_lookup, prev_lookup
+        )
+
     # Count sources
     codebase_rules = sum(1 for r in all_rules if r.source == "codebase")
     pr_rules = sum(1 for r in all_rules if r.source == "pr_review")
+    supp_count = sum(1 for r in all_rules if r.source == "supplementary")
 
     _print(f"\nExtraction complete!")
     _print(f"  {config.output_dir}/coding-guidelines.md")
@@ -203,4 +247,9 @@ def run_pipeline(config: RgGuideConfig) -> None:
     _print(f"  {config.output_dir}/hotspot-report.md")
     if pr_rules:
         _print(f"  {config.output_dir}/reviews/clustering-validation.csv")
-    _print(f"  {len(all_rules)} guidelines extracted ({codebase_rules} codebase, {pr_rules} PR review)")
+    if changelog_path:
+        _print(f"  {config.output_dir}/changelog.md")
+    sources = f"{codebase_rules} codebase, {pr_rules} PR review"
+    if supp_count:
+        sources += f", {supp_count} supplementary"
+    _print(f"  {len(all_rules)} guidelines extracted ({sources})")
