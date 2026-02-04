@@ -47,15 +47,38 @@ def run_pipeline(config: RgGuideConfig) -> None:
     _print(f"    -> {len(hotspot_result.top_files)} hotspot files identified")
 
     if config.dry_run:
-        _print("\nDry Run Summary:")
-        _print(f"  Source files: {scan_result.total_files}")
-        _print(f"  Test files: {len(scan_result.test_files)}")
-        _print(f"  Sampled files: {len(scan_result.sampled_files)}")
-        _print(f"  Hotspot files: {len(hotspot_result.top_files)}")
+        _print("\n--- Dry Run Summary ---")
+        _print(f"  Repository:     {config.repo_path}")
+        _print(f"  Output dir:     {config.output_dir}")
+        _print(f"  Source files:   {scan_result.total_files}")
+        _print(f"  Test files:     {len(scan_result.test_files)}")
+        _print(f"  Sampled files:  {len(scan_result.sampled_files)}")
+        _print(f"  Sampling seed:  {scan_result.sampling_seed}")
+        _print(f"  Hotspot files:  {len(hotspot_result.top_files)}")
+        _print(f"  Time window:    {config.pr_time_window_days} days")
         if config.ado_pat:
-            _print(f"  Would fetch PRs from: {config.ado_org}/{config.ado_project}")
+            _print(f"  ADO:            {config.ado_org}/{config.ado_project}/{config.ado_repo}")
+            _print(f"  Would fetch PRs from ADO (PAT configured)")
         else:
-            _print("  No ADO PAT -- PR mining will be skipped")
+            _print("  ADO:            No PAT -- PR mining will be skipped")
+        # Check for supplementary sources
+        from rgguide.miners.supplementary import SupplementaryMiner
+        supp_miner = SupplementaryMiner(config.repo_path)
+        supp_rules = supp_miner.mine(supplementary_paths=config.supplementary_paths)
+        _print(f"  Supplementary:  {len(supp_rules)} rules found")
+        # Check for previous run
+        from rgguide.scoring.trends import load_previous_report
+        prev = load_previous_report(config.output_dir)
+        if prev:
+            prev_count = len(prev.get("rules", []))
+            _print(f"  Previous run:   {prev.get('run_id', 'unknown')[:19]} ({prev_count} rules)")
+        else:
+            _print("  Previous run:   None (first run)")
+        _print(f"  LLM:            {'disabled' if config.no_llm else config.llm_provider}")
+        _print(f"  Min confidence: {config.min_confidence:.0%}")
+        if config.ignore_rules:
+            _print(f"  Ignored rules:  {', '.join(config.ignore_rules)}")
+        _print("---")
         return
 
     # Step 3: Run analyzers
