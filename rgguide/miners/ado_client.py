@@ -235,8 +235,12 @@ class AdoClient:
 
             for pr_data in prs_page:
                 pr = self._parse_pull_request(pr_data)
-                # Filter by date if specified
-                if since and pr.creation_date < since:
+                # Filter by date — use closed_date if available (PR may have
+                # been created before the window but completed within it).
+                # ADO sorts by closed_date desc but ordering is not strict,
+                # so we must scan all pages.
+                check_date = pr.closed_date or pr.creation_date
+                if since and check_date < since:
                     continue
                 all_prs.append(pr)
 
@@ -362,8 +366,13 @@ def _parse_date(value: str | None) -> datetime:
     """Parse ADO date string to datetime."""
     if not value:
         return datetime.min.replace(tzinfo=timezone.utc)
-    # ADO returns ISO 8601 with optional fractional seconds
+    # ADO returns ISO 8601 with variable-length fractional seconds (5-7 digits)
     value = value.rstrip("Z")
+    # Normalize fractional seconds to exactly 6 digits for %f
+    if "." in value:
+        base, frac = value.rsplit(".", 1)
+        frac = frac[:6].ljust(6, "0")  # Truncate or pad to 6 digits
+        value = f"{base}.{frac}"
     for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
         try:
             return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
