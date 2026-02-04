@@ -151,10 +151,13 @@ class TestFullPipeline:
         assert (output / "confidence-report.json").exists()
         assert (output / "hotspot-report.md").exists()
 
-        # Verify guidelines has content
+        # Verify guidelines has content (prescriptive format)
         guidelines = (output / "coding-guidelines.md").read_text(encoding="utf-8")
-        assert "# " in guidelines  # Has markdown headers
-        assert "Confidence:" in guidelines
+        assert "# RgManager C++ Coding Guidelines" in guidelines
+        assert "adherence" in guidelines or "Contents" in guidelines
+
+        # Verify analysis report also exists
+        assert (output / "analysis-report.md").exists()
 
         # Verify JSON is valid
         report = json.loads((output / "confidence-report.json").read_text(encoding="utf-8"))
@@ -235,9 +238,10 @@ class TestFullPipeline:
         # Second run
         run_pipeline(config)
 
-        guidelines = (output / "coding-guidelines.md").read_text(encoding="utf-8")
-        # Should have trend indicators (all stable since same data)
-        assert "→" in guidelines or "Trends" in guidelines
+        # Check analysis-report.md for trend indicators (prescriptive guidelines
+        # only show trends when there are improving/declining rules)
+        analysis = (output / "analysis-report.md").read_text(encoding="utf-8")
+        assert "→" in analysis or "Trends" in analysis
 
     def test_changelog_on_rerun(self, mini_repo: Path, tmp_path: Path):
         """Re-run should produce changelog.md."""

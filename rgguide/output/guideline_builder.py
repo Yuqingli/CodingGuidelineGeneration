@@ -281,9 +281,14 @@ def write_outputs(
     """Write all output files."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # coding-guidelines.md
-    guidelines_md = build_guidelines_markdown(rules, trend_result, hotspot_xref)
-    (output_dir / "coding-guidelines.md").write_text(guidelines_md, encoding="utf-8")
+    # coding-guidelines.md — prescriptive, actionable (for humans + LLMs)
+    from rgguide.output.prescriptive_builder import build_prescriptive_guidelines
+    prescriptive_md = build_prescriptive_guidelines(rules, trend_result)
+    (output_dir / "coding-guidelines.md").write_text(prescriptive_md, encoding="utf-8")
+
+    # analysis-report.md — detailed data report with evidence/distributions
+    analysis_md = build_guidelines_markdown(rules, trend_result, hotspot_xref)
+    (output_dir / "analysis-report.md").write_text(analysis_md, encoding="utf-8")
 
     # confidence-report.json
     report = build_confidence_report(rules, sampling_seed)

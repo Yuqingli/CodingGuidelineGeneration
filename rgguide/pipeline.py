@@ -265,7 +265,8 @@ def run_pipeline(config: RgGuideConfig) -> None:
     supp_count = sum(1 for r in all_rules if r.source == "supplementary")
 
     _print(f"\nExtraction complete!")
-    _print(f"  {config.output_dir}/coding-guidelines.md")
+    _print(f"  {config.output_dir}/coding-guidelines.md  (prescriptive, for reviews)")
+    _print(f"  {config.output_dir}/analysis-report.md     (detailed data & evidence)")
     _print(f"  {config.output_dir}/confidence-report.json")
     _print(f"  {config.output_dir}/hotspot-report.md")
     if pr_rules:
