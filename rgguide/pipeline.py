@@ -22,15 +22,22 @@ def _print(msg: str) -> None:
 
 def run_pipeline(config: RgGuideConfig) -> None:
     """Run the full extraction pipeline."""
+    total_steps = 8 if config.ado_pat and not config.no_llm else (7 if config.ado_pat else 6)
+    step = 0
+
+    def _step(label: str) -> None:
+        nonlocal step
+        step += 1
+        _print(f"  [{step}/{total_steps}] {label}")
 
     # Step 1: Scan files
-    _print("  [1/6] Scanning source files...")
+    _step("Scanning source files...")
     scanner = FileScanner(config.repo_path, config.sample_size)
     scan_result = scanner.scan()
     _print(f"    -> {scan_result.total_files} source files, {len(scan_result.test_files)} test files, {len(scan_result.sampled_files)} sampled")
 
     # Step 2: Hotspot analysis
-    _print("  [2/6] Analyzing hotspots...")
+    _step("Analyzing hotspots...")
     hotspot_analyzer = HotspotAnalyzer(
         config.repo_path, config.pr_time_window_days, config.hotspot_top_n
     )
@@ -50,7 +57,7 @@ def run_pipeline(config: RgGuideConfig) -> None:
         return
 
     # Step 3: Run analyzers
-    _print("  [3/6] Running codebase analyzers...")
+    _step("Running codebase analyzers...")
     parser = CppParser()
     all_rules: list[GuidelineRule] = []
 
@@ -83,7 +90,7 @@ def run_pipeline(config: RgGuideConfig) -> None:
             _print(f"    -> {name}: FAILED ({e})")
 
     # Run testing analyzer on test files
-    _print("  [4/6] Analyzing test patterns...")
+    _step("Analyzing test patterns...")
     testing_analyzer = TestingAnalyzer()
     try:
         test_rules = testing_analyzer.analyze(scan_result.test_files)
@@ -92,8 +99,56 @@ def run_pipeline(config: RgGuideConfig) -> None:
     except Exception as e:
         _print(f"    -> Testing: FAILED ({e})")
 
-    # Step 4: Apply hotspot weighting and scoring
-    _print("  [5/6] Computing confidence scores...")
+    # Step 5: PR comment mining (if ADO PAT available)
+    if config.ado_pat:
+        _step("Mining PR review comments...")
+        try:
+            from rgguide.miners.ado_client import AdoConfig
+            from rgguide.miners.pr_miner import PrMiner
+            from rgguide.miners.comment_clusterer import CommentClusterer
+
+            ado_config = AdoConfig(
+                org=config.ado_org,
+                project=config.ado_project,
+                repo=config.ado_repo,
+                pat=config.ado_pat,
+                cache_dir=config.output_dir / ".rgguide-cache",
+            )
+
+            miner = PrMiner(ado_config, config.pr_time_window_days, verbose=config.verbose)
+            mining_result = miner.mine(
+                progress_callback=lambda cur, tot: (
+                    _print(f"    -> PR {cur}/{tot}...") if cur % 25 == 0 else None
+                )
+            )
+            _print(f"    -> {mining_result.total_prs} PRs, {mining_result.total_comments} review comments, {len(mining_result.unique_authors)} reviewers")
+
+            if mining_result.review_comments:
+                clusterer = CommentClusterer(verbose=config.verbose)
+                clusters = clusterer.cluster(mining_result.review_comments)
+
+                # Write validation CSV
+                csv_path = config.output_dir / "reviews" / "clustering-validation.csv"
+                clusterer.write_validation_csv(
+                    mining_result.review_comments, clusters, csv_path
+                )
+                _print(f"    -> Validation CSV: {csv_path}")
+
+                # Convert clusters to rules
+                pr_rules = clusterer.clusters_to_rules(clusters, min_frequency=3)
+                all_rules.extend(pr_rules)
+                _print(f"    -> {len(pr_rules)} PR review guidelines extracted")
+            else:
+                _print("    -> No review comments found (check PAT permissions)")
+
+        except Exception as e:
+            _print(f"    -> PR mining FAILED: {e}")
+            if config.verbose:
+                import traceback
+                traceback.print_exc()
+
+    # Step 6: Apply hotspot weighting and scoring
+    _step("Computing confidence scores...")
     from rgguide.scoring.confidence import apply_hotspot_weighting, sort_rules, filter_rules
 
     all_rules = apply_hotspot_weighting(all_rules, hotspot_result)
@@ -101,20 +156,26 @@ def run_pipeline(config: RgGuideConfig) -> None:
     all_rules = filter_rules(all_rules, config.min_confidence, config.ignore_rules)
     _print(f"    -> {len(all_rules)} rules after filtering (min confidence: {config.min_confidence:.0%})")
 
-    # Step 5: Generate hotspot report
+    # Step 7: Generate hotspot report
     hotspot_md = _build_hotspot_report(hotspot_result)
 
-    # Step 6: Write outputs
-    _print("  [6/6] Writing output files...")
+    # Step 8: Write outputs
+    _step("Writing output files...")
     from rgguide.output.guideline_builder import write_outputs
 
     write_outputs(config.output_dir, all_rules, scan_result.sampling_seed, hotspot_md)
+
+    # Count sources
+    codebase_rules = sum(1 for r in all_rules if r.source == "codebase")
+    pr_rules = sum(1 for r in all_rules if r.source == "pr_review")
 
     _print(f"\nExtraction complete!")
     _print(f"  {config.output_dir}/coding-guidelines.md")
     _print(f"  {config.output_dir}/confidence-report.json")
     _print(f"  {config.output_dir}/hotspot-report.md")
-    _print(f"  {len(all_rules)} guidelines extracted")
+    if pr_rules:
+        _print(f"  {config.output_dir}/reviews/clustering-validation.csv")
+    _print(f"  {len(all_rules)} guidelines extracted ({codebase_rules} codebase, {pr_rules} PR review)")
 
 
 def _build_hotspot_report(hotspot_result) -> str:
