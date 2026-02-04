@@ -22,7 +22,7 @@ def _print(msg: str) -> None:
 
 def run_pipeline(config: RgGuideConfig) -> None:
     """Run the full extraction pipeline."""
-    total_steps = 8 if config.ado_pat and not config.no_llm else (7 if config.ado_pat else 6)
+    total_steps = 9 + (1 if config.ado_pat else 0)
     step = 0
 
     def _step(label: str) -> None:
@@ -156,14 +156,42 @@ def run_pipeline(config: RgGuideConfig) -> None:
     all_rules = filter_rules(all_rules, config.min_confidence, config.ignore_rules)
     _print(f"    -> {len(all_rules)} rules after filtering (min confidence: {config.min_confidence:.0%})")
 
-    # Step 7: Generate hotspot report
-    hotspot_md = _build_hotspot_report(hotspot_result)
+    # Step 7: Compute trends (compare to previous run)
+    _step("Computing trends...")
+    from rgguide.scoring.trends import load_previous_report, compute_trends
 
-    # Step 8: Write outputs
+    previous_report = load_previous_report(config.output_dir)
+    trend_result = compute_trends(all_rules, previous_report)
+
+    if previous_report:
+        _print(f"    -> {trend_result.summary}")
+    else:
+        _print("    -> No previous run found (first run, no trends)")
+
+    # Step 8: Build hotspot cross-references and report
+    _step("Building hotspot cross-references...")
+    from rgguide.output.guideline_builder import (
+        build_hotspot_crossref,
+        build_hotspot_report,
+        write_outputs,
+    )
+
+    hotspot_xref = build_hotspot_crossref(all_rules, hotspot_result)
+    hotspot_md = build_hotspot_report(hotspot_result, all_rules)
+    xref_count = sum(len(v) for v in hotspot_xref.values())
+    _print(f"    -> {len(hotspot_xref)} rules with hotspot cross-references ({xref_count} file links)")
+
+    # Step 9: Write outputs
     _step("Writing output files...")
-    from rgguide.output.guideline_builder import write_outputs
 
-    write_outputs(config.output_dir, all_rules, scan_result.sampling_seed, hotspot_md)
+    write_outputs(
+        config.output_dir,
+        all_rules,
+        scan_result.sampling_seed,
+        hotspot_md,
+        trend_result=trend_result,
+        hotspot_xref=hotspot_xref,
+    )
 
     # Count sources
     codebase_rules = sum(1 for r in all_rules if r.source == "codebase")
@@ -176,26 +204,3 @@ def run_pipeline(config: RgGuideConfig) -> None:
     if pr_rules:
         _print(f"  {config.output_dir}/reviews/clustering-validation.csv")
     _print(f"  {len(all_rules)} guidelines extracted ({codebase_rules} codebase, {pr_rules} PR review)")
-
-
-def _build_hotspot_report(hotspot_result) -> str:
-    """Build hotspot-report.md content."""
-    lines = [
-        "# Hotspot Report",
-        "",
-        f"*Files most frequently changed in the past {hotspot_result.analysis_window_days} days*",
-        "",
-        "| Rank | File | Changes | Score |",
-        "|------|------|---------|-------|",
-    ]
-    for i, hf in enumerate(hotspot_result.top_files[:50], 1):
-        score_pct = f"{hf.normalized_score:.0%}"
-        lines.append(f"| {i} | `{hf.path}` | {hf.change_count} | {score_pct} |")
-
-    lines.extend([
-        "",
-        f"**Total files tracked:** {len(hotspot_result.top_files)}",
-        f"**Total changes:** {hotspot_result.total_changes}",
-        f"**Max changes per file:** {hotspot_result.max_changes}",
-    ])
-    return "\n".join(lines)
